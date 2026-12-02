@@ -5,15 +5,19 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 
+import requests
 from django.conf import settings
 from django.db.models import Q
+from office365.runtime.auth.authentication_context import AuthenticationContext
 from office365.runtime.client_result import ClientResult
 from office365.runtime.client_value_collection import ClientValueCollection
 from office365.runtime.client_request_exception import ClientRequestException
 from office365.runtime.queries.service_operation import ServiceOperationQuery
+from office365.runtime.http.request_options import RequestOptions
 from office365.sharepoint.client_context import ClientContext
 from office365.sharepoint.migration.copy_migration_options import CopyMigrationOptions
 from office365.sharepoint.sharing.external_site_option import ExternalSharingSiteOption
+from office365.sharepoint.sharing.operation_status_code import SharingOperationStatusCode
 from office365.sharepoint.sites.copy_migration_iInfo import CopyMigrationInfo
 
 from clockwork_api.mailer.email_with_template import EmailWithTemplate
@@ -42,6 +46,7 @@ class RequestedMaterialsSharePointService:
     """
 
     INVALID_FOLDER_CHARS_RE = re.compile(r'[\"*:<>?/\\\\|]')
+    GRAPH_ROOT = 'https://graph.microsoft.com'
     STEP_DISPLAY_PAUSE_SECONDS = 3
     COPY_DETAILS_PAUSE_SECONDS = 5
 
@@ -149,8 +154,10 @@ class RequestedMaterialsSharePointService:
         )
         files = self._get_prepared_file_names(request_obj)
 
-        self._share_folder_with_researcher(folder, request_obj.researcher.email)
-        self._send_notifications(request_obj, folder_url, files)
+        researcher_email = request_obj.researcher.email
+        redemption_url = self._get_invitation_redemption_url(researcher_email, folder_url)
+        self._share_folder_with_researcher(folder, researcher_email)
+        self._send_notifications(request_obj, folder_url, files, redemption_url)
 
         return {
             'folder_url': folder_url,
@@ -252,13 +259,18 @@ class RequestedMaterialsSharePointService:
         return None, []
 
     def _get_client_context(self, site_url):
-        cert_settings = {
+        return ClientContext(site_url).with_client_certificate(
+            settings.SHAREPOINT_TENANT,
+            scopes=['{0}.default'.format(settings.SHAREPOINT_ROOT)],
+            **self._certificate_credentials(),
+        )
+
+    def _certificate_credentials(self):
+        return {
             'client_id': settings.SHAREPOINT_CLIENT_ID,
             'thumbprint': settings.SHAREPOINT_THUMBPRINT,
             'cert_path': os.path.join(settings.BASE_DIR, 'selfsigncert.pem'),
-            'scopes': ['{0}.default'.format(settings.SHAREPOINT_ROOT)],
         }
-        return ClientContext(site_url).with_client_certificate(settings.SHAREPOINT_TENANT, **cert_settings)
 
     def _get_research_cloud_file_info(self, ctx, document_library, research_cloud_path):
         return self._get_sharepoint_file_info(ctx, document_library, research_cloud_path, settings.SHAREPOINT_SITE)
@@ -477,23 +489,101 @@ class RequestedMaterialsSharePointService:
                 return False
             raise self._sharepoint_error(exc, 'copying_files')
 
+    def _get_invitation_redemption_url(self, researcher_email, folder_url):
+        try:
+            auth = AuthenticationContext(self.GRAPH_ROOT).with_client_certificate(
+                settings.SHAREPOINT_TENANT,
+                scopes=[f'{self.GRAPH_ROOT}/.default'],
+                **self._certificate_credentials(),
+            )
+            request_options = RequestOptions(self.GRAPH_ROOT)
+            auth.authenticate_request(request_options)
+        except (OSError, ValueError, requests.RequestException):
+            raise RequestedMaterialsSharePointError(
+                'sharing_directory: Could not authenticate to Microsoft Graph.'
+            ) from None
+
+        # Escape apostrophes inside the OData string literal before URL encoding.
+        email = researcher_email.replace("'", "''")
+        users = self._graph_request(
+            'GET', 'users', request_options.headers,
+            params={
+                '$filter': f"mail eq '{email}' or userPrincipalName eq '{email}'",
+                '$select': 'id,externalUserState',
+                '$top': 2,
+            },
+        )
+        matches = users.get('value')
+        if not isinstance(matches, list) or len(matches) > 1 or users.get('@odata.nextLink'):
+            raise RequestedMaterialsSharePointError(
+                'sharing_directory: Microsoft Graph did not return an unambiguous directory lookup.'
+            )
+        if matches and matches[0].get('externalUserState') in (None, 'Accepted'):
+            return None
+
+        invitation = self._graph_request(
+            'POST', 'invitations', request_options.headers,
+            json={
+                'invitedUserEmailAddress': researcher_email,
+                'inviteRedirectUrl': requests.utils.requote_uri(folder_url),
+                'sendInvitationMessage': False,
+            },
+        )
+        if invitation.get('status') == 'Completed':
+            return None
+        redemption_url = invitation.get('inviteRedeemUrl')
+        if (
+                invitation.get('status') == 'Error'
+                or not isinstance(redemption_url, str)
+                or not redemption_url.startswith('https://')
+        ):
+            raise RequestedMaterialsSharePointError(
+                'sharing_directory: Microsoft Graph did not return an invitation redemption link.'
+            )
+        return redemption_url
+
+    def _graph_request(self, method, resource, headers, **kwargs):
+        try:
+            response = requests.request(
+                method, f'{self.GRAPH_ROOT}/v1.0/{resource}',
+                headers=headers, timeout=30, **kwargs,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            if isinstance(payload, dict):
+                return payload
+        except requests.HTTPError as exc:
+            raise RequestedMaterialsSharePointError(
+                f'sharing_directory: Microsoft Graph {method} {resource} failed (HTTP {exc.response.status_code}).'
+            ) from None
+        except (requests.RequestException, ValueError):
+            pass
+        raise RequestedMaterialsSharePointError(
+            f'sharing_directory: Microsoft Graph {method} {resource} did not return a valid response.'
+        )
+
     def _share_folder_with_researcher(self, folder, researcher_email):
         try:
-            folder.list_item_all_fields.share(
+            result = folder.list_item_all_fields.share(
                 researcher_email,
                 share_option=ExternalSharingSiteOption.View,
                 send_email=False,
             ).execute_query()
         except ClientRequestException as exc:
             raise self._sharepoint_error(exc, 'sharing_directory')
+        if result.status_code != SharingOperationStatusCode.CompletedSuccessfully:
+            raise RequestedMaterialsSharePointError(
+                'sharing_directory: SharePoint could not grant access to the folder.'
+            )
 
-    def _send_notifications(self, request_obj, folder_url, files):
+    def _send_notifications(self, request_obj, folder_url, files, redemption_url):
         mail = EmailWithTemplate(
             researcher=request_obj.researcher,
             context={
                 'researcher': request_obj.researcher,
                 'request': request_obj,
                 'folder_url': folder_url,
+                'redemption_url': redemption_url,
                 'files': files,
             }
         )
