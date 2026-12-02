@@ -3,7 +3,8 @@ import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.test import override_settings
+from django.template.loader import render_to_string
+from django.test import SimpleTestCase, override_settings
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
@@ -17,9 +18,66 @@ from digitization.models import DigitalVersion
 from finding_aids.models import FindingAidsEntity
 from office365.runtime.client_request_exception import ClientRequestException
 from research.models import Researcher, Request, RequestItem, RequestItemPart, RequestedMaterialsSharePointJob
-from research.services.sharepoint_requested_materials import RequestedMaterialsSharePointService
+from research.services.sharepoint_requested_materials import (
+    RequestedMaterialsSharePointError,
+    RequestedMaterialsSharePointService,
+)
 from research.tasks import deliver_requested_materials_sharepoint_job
 from research.views.requests_views import RequestLibraryMLR
+
+
+@patch('research.services.sharepoint_requested_materials.AuthenticationContext')
+@patch.object(RequestedMaterialsSharePointService, '_graph_request')
+class RequestedMaterialsInvitationTests(SimpleTestCase):
+    folder_url = 'https://example.com/confidential/Lovelace,%20Ada'
+    redemption_url = 'https://login.microsoftonline.com/redeem?rd=example&test=1'
+
+    def test_new_and_pending_researchers_receive_redemption_link(self, graph_request, auth):
+        for users in ([], [{'externalUserState': 'PendingAcceptance'}]):
+            with self.subTest(users=users):
+                graph_request.side_effect = [
+                    {'value': users},
+                    {'status': 'PendingAcceptance', 'inviteRedeemUrl': self.redemption_url},
+                ]
+                redemption_url = RequestedMaterialsSharePointService()._get_invitation_redemption_url(
+                    'ada@example.com', self.folder_url,
+                )
+                self.assertEqual(redemption_url, self.redemption_url)
+                self.assertEqual(graph_request.call_args.args[:2], ('POST', 'invitations'))
+                self.assertEqual(graph_request.call_args.kwargs['json'], {
+                    'invitedUserEmailAddress': 'ada@example.com',
+                    'inviteRedirectUrl': self.folder_url,
+                    'sendInvitationMessage': False,
+                })
+                body = render_to_string('research/emails/requested_materials_shared_user.html', {
+                    'folder_url': self.folder_url,
+                    'redemption_url': redemption_url,
+                })
+                self.assertIn(f'href="{redemption_url.replace("&", "&amp;")}"', body)
+                self.assertNotIn(self.folder_url, body)
+
+    def test_existing_researchers_use_folder_link(self, graph_request, auth):
+        for state in (None, 'Accepted'):
+            with self.subTest(state=state):
+                graph_request.reset_mock(return_value=True)
+                graph_request.return_value = {'value': [{'externalUserState': state}]}
+                redemption_url = RequestedMaterialsSharePointService()._get_invitation_redemption_url(
+                    'ada@example.com', self.folder_url,
+                )
+                self.assertIsNone(redemption_url)
+                self.assertEqual(graph_request.call_count, 1)
+                body = render_to_string('research/emails/requested_materials_shared_user.html', {
+                    'folder_url': self.folder_url,
+                    'redemption_url': redemption_url,
+                })
+                self.assertIn(f'href="{self.folder_url}"', body)
+
+    def test_missing_redemption_link_fails_sharing(self, graph_request, auth):
+        graph_request.side_effect = [{'value': []}, {'status': 'PendingAcceptance'}]
+        with self.assertRaises(RequestedMaterialsSharePointError):
+            RequestedMaterialsSharePointService()._get_invitation_redemption_url(
+                'ada@example.com', self.folder_url,
+            )
 
 
 class ResearchRequestsViewsTests(TestViewsBaseClass):
@@ -649,16 +707,18 @@ class RequestedMaterialsSharePointServiceTests(TestViewsBaseClass):
         self.assertEqual(mocked_get_context.call_count, 1)
 
     @patch('research.services.sharepoint_requested_materials.EmailWithTemplate')
+    @patch.object(RequestedMaterialsSharePointService, '_get_invitation_redemption_url')
     @patch.object(RequestedMaterialsSharePointService, '_share_folder_with_researcher')
     @patch.object(RequestedMaterialsSharePointService, '_ensure_folder')
     @patch.object(RequestedMaterialsSharePointService, '_get_client_context')
     def test_share_requested_materials_shares_directory_and_sends_emails(
-            self, mocked_get_context, mocked_ensure_folder, mocked_share_folder, mocked_mailer
+            self, mocked_get_context, mocked_ensure_folder, mocked_share_folder, mocked_invitation, mocked_mailer
     ):
         folder = type('FolderStub', (), {
             'properties': {'ServerRelativeUrl': '/sites/requested-materials/confidential/Lovelace, Ada'}
         })()
         mocked_ensure_folder.return_value = (folder, False)
+        mocked_invitation.return_value = 'https://login.microsoftonline.com/redeem?rd=example'
         RequestedMaterialsSharePointJob.objects.create(
             request_item=self.request_item,
             status='completed',
@@ -669,6 +729,11 @@ class RequestedMaterialsSharePointServiceTests(TestViewsBaseClass):
         result = self.service.share_requested_materials_for_request(self.request)
 
         mocked_share_folder.assert_called_once_with(folder, self.researcher.email)
+        mocked_invitation.assert_called_once_with(self.researcher.email, result['folder_url'])
+        context = mocked_mailer.call_args.kwargs['context']
+        self.assertEqual(context['folder_url'], result['folder_url'])
+        self.assertEqual(context['redemption_url'], mocked_invitation.return_value)
+        self.assertNotIn('redemption_url', result)
         mail = mocked_mailer.return_value
         mail.send_requested_materials_shared_user.assert_called_once()
         mail.send_requested_materials_shared_admin.assert_called_once()

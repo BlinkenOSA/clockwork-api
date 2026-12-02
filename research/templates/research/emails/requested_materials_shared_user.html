@@ -9,11 +9,16 @@
 
         <p>
             Thank you for your interest in our holdings.
-            You can access the non-downloadable viewing copy of the requested documents in the following folder:
+            The requested documents are available as non-downloadable viewing copies.
         </p>
 
         <p>
-            <a href="{{ folder_url }}">{{ folder_url }}</a>
+            {% if redemption_url %}
+                <a href="{{ redemption_url }}">Accept invitation and open the SharePoint folder</a><br/>
+                Use the email address that received this message when signing in.
+            {% else %}
+                <a href="{{ folder_url }}">Open the SharePoint folder</a>
+            {% endif %}
         </p>
 
         <p>
