@@ -26,6 +26,11 @@ from research.tasks import deliver_requested_materials_sharepoint_job
 from research.views.requests_views import RequestLibraryMLR
 
 
+@override_settings(
+    SHAREPOINT_TENANT='example.onmicrosoft.com',
+    SHAREPOINT_CLIENT_ID='test-client-id',
+    SHAREPOINT_THUMBPRINT='test-thumbprint',
+)
 @patch('research.services.sharepoint_requested_materials.AuthenticationContext')
 @patch.object(RequestedMaterialsSharePointService, '_graph_request')
 class RequestedMaterialsInvitationTests(SimpleTestCase):
