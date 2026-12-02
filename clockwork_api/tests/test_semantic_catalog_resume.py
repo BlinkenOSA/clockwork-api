@@ -34,6 +34,8 @@ class SemanticCatalogResumeTests(TestCase):
             unit.set_reference_code()
             units.append(unit)
         ArchivalUnit.objects.bulk_create(units)
+        # MySQL does not populate generated primary keys after bulk_create().
+        units = list(ArchivalUnit.objects.filter(reference_code__in=[unit.reference_code for unit in units]))
         cls.units = {unit.reference_code: unit for unit in units}
         cls.start = cls.units["HU OSA 300-1-2"]
         Isad.objects.bulk_create([
@@ -55,6 +57,10 @@ class SemanticCatalogResumeTests(TestCase):
                 box = Container(archival_unit=cls.units[reference_code], carrier_type=carrier, container_no=number)
                 boxes[reference_code, number] = box
         Container.objects.bulk_create(list(boxes.values()))
+        boxes = {
+            (box.archival_unit.reference_code, box.container_no): box
+            for box in Container.objects.filter(archival_unit__in=units).select_related("archival_unit")
+        }
         records = []
         for title, reference_code, number, folder, sequence, template in (
             ("start 10 folder 2", "HU OSA 300-1-2", 10, 2, 1, False),
