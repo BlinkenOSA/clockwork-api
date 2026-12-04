@@ -6,6 +6,7 @@ from rest_framework import serializers
 from archival_unit.models import ArchivalUnit
 from clockwork_api.mixins.user_data_serializer_mixin import UserDataSerializerMixin
 from container.models import Container
+from container.barcodes import claim_barcode
 from controlled_list.models import CarrierType
 from digitization.models import DigitalVersion, DigitalVersionPhysicalCopy
 from finding_aids.models import FindingAidsEntity
@@ -47,6 +48,10 @@ class ContainerReadSerializer(serializers.ModelSerializer):
         fields = '__all__'
 
 
+class BarcodeReservationRequestSerializer(serializers.Serializer):
+    barcode_reservation_token = serializers.UUIDField(required=False)
+
+
 class ContainerWriteSerializer(UserDataSerializerMixin, serializers.ModelSerializer):
     """
     Write serializer for containers.
@@ -58,6 +63,16 @@ class ContainerWriteSerializer(UserDataSerializerMixin, serializers.ModelSeriali
 
     This serializer also applies user metadata behavior via UserDataSerializerMixin.
     """
+
+    barcode_reservation_token = serializers.UUIDField(write_only=True, required=False)
+
+    def create(self, validated_data):
+        with claim_barcode(validated_data, self.context['request'].user):
+            return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        with claim_barcode(validated_data, self.context['request'].user, instance):
+            return super().update(instance, validated_data)
 
     class Meta:
         model = Container

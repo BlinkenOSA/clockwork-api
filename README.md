@@ -1,6 +1,27 @@
 # clockwork_api
 API for the Clockwork Archival Management System @ Blinken OSA
 
+## Container barcode generation
+
+Run `python manage.py migrate` before deploying the barcode generation UI.
+Authenticated clients reserve a barcode with `POST /v1/container/barcode/reserve/`.
+The response contains `barcode`, `barcode_reservation_token`, and
+`barcode_reservation_expires_at` (an ISO timestamp with a timezone). Submit the barcode and token when
+creating or updating the container. The token is write-only and belongs to the
+requesting user. Existing assigned barcodes can still be edited without a token.
+
+Generation starts at `HU_OSA_00000001`, skips occupied values, and advances through
+the lowest available range instead of using the highest imported barcode. A
+transaction locks the sequence row so concurrent requests receive different
+values. Manual API assignments use the same lock and cannot take reserved values.
+Unsaved reservations expire exactly one minute after creation. Passing the current
+`barcode_reservation_token` to the reserve endpoint returns the same live
+reservation without extending its expiry. Expired unsaved values are recycled on
+the next allocation, so no scheduled cleanup job is required. Expired tokens cannot
+save a barcode; clients must generate again. Saved barcodes do not expire, and
+claimed reservation history is retained. Production requires row-level locking (MySQL's
+InnoDB, as used by this project); SQLite cannot provide this concurrency guarantee.
+
 [![Build Status](https://www.travis-ci.org/BlinkenOSA/clockwork_api.svg?branch=development)](https://www.travis-ci.org/BlinkenOSA/clockwork_api)
 
 ## Finding aids Meilisearch indexing

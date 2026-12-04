@@ -9,11 +9,13 @@ based and barcode-based access patterns.
 from django.urls import re_path, path
 
 from container.views import ContainerList, ContainerDetail, ContainerDetailByBarcode, \
-    ContainerCreate, ContainerPreCreate, ContainerPublish, ContainerPublishAll, ContainerMove
+    ContainerCreate, ContainerPreCreate, ContainerPublish, ContainerPublishAll, ContainerMove, ContainerBarcodeReserve
 
 app_name = 'container'
 
 urlpatterns = [
+    path('barcode/reserve/', ContainerBarcodeReserve.as_view(), name='container-barcode-reserve'),
+
     # List containers belonging to a specific archival series
     path('list/<int:series_id>/', ContainerList.as_view(), name='container-list'),
 
