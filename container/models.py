@@ -1,9 +1,35 @@
 import datetime
+import uuid
+from django.conf import settings
 from django.db import models
 
 from clockwork_api.mixins.detect_protected_mixin import DetectProtectedMixin
 from digitization.models import DigitalVersion
 from finding_aids.models import FindingAidsEntity
+
+
+BARCODE_RESERVATION_TTL = datetime.timedelta(minutes=1)
+
+
+class BarcodeSequence(models.Model):
+    """Singleton row locked while allocating or claiming a barcode."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    next_number = models.PositiveIntegerField(default=1)
+
+
+class BarcodeReservation(models.Model):
+    """Hold unsaved barcodes for one minute; retain claimed barcode history."""
+
+    barcode = models.CharField(max_length=30, unique=True)
+    token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    date_created = models.DateTimeField(auto_now_add=True)
+    date_claimed = models.DateTimeField(null=True, blank=True)
+
+    @property
+    def expires_at(self):
+        return self.date_created + BARCODE_RESERVATION_TTL
 
 
 class Container(models.Model, DetectProtectedMixin):

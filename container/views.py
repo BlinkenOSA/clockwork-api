@@ -18,8 +18,9 @@ from accounts.permissions import (
 from clockwork_api.mixins.audit_log_mixin import AuditLogMixin
 from clockwork_api.mixins.method_serializer_mixin import MethodSerializerMixin
 from container.models import Container
+from container.barcodes import reserve_barcode
 from container.serializers import ContainerReadSerializer, ContainerWriteSerializer, \
-    ContainerListSerializer, ContainerMoveSerializer
+    ContainerListSerializer, ContainerMoveSerializer, BarcodeReservationRequestSerializer
 from digitization.models import DigitalVersion
 from finding_aids.models import FindingAidsEntity
 
@@ -43,6 +44,25 @@ class UnprocessedContainerAccessMixin:
                 self.request.user, archival_unit):
             raise PermissionDenied('You are not allowed to access this unprocessed series.')
         super().perform_update(serializer)
+
+
+class ContainerBarcodeReserve(APIView):
+    """Reserve a unique barcode before the user submits a container form."""
+
+    def post(self, request):
+        serializer = BarcodeReservationRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        reservation = reserve_barcode(
+            request.user, serializer.validated_data.get('barcode_reservation_token'),
+        )
+        expires_at = reservation.expires_at
+        if timezone.is_naive(expires_at):
+            expires_at = timezone.make_aware(expires_at, timezone.get_default_timezone())
+        return Response({
+            'barcode': reservation.barcode,
+            'barcode_reservation_token': str(reservation.token),
+            'barcode_reservation_expires_at': expires_at.isoformat(),
+        }, status=status.HTTP_201_CREATED)
 
 
 class ContainerPreCreate(APIView):
