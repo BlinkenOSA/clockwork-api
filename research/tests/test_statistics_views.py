@@ -13,6 +13,98 @@ from archival_unit.models import ArchivalUnit
 from container.models import Container
 
 
+class ResearchStatisticsAffiliationFilterTests(TestViewsBaseClass):
+    endpoints = [
+        ('researcher-registration-statistics', 'total', 'by_occupation'),
+        ('researcher-country-statistics', 'total', 'by_country'),
+        ('researcher-visit-statistics', 'total_visits', 'by_month'),
+        ('requested-materials-by-origin-statistics', 'total', 'by_item_origin'),
+        ('requested-materials-by-carrier-type-statistics', 'total', 'by_carrier_type'),
+        ('most-requested-archival-units-statistics', 'total', 'archival_units'),
+    ]
+
+    def setUp(self):
+        super().setUp()
+        archival_unit = ArchivalUnit.objects.create(fonds=1301, level='F', title='Filter Fonds')
+        carrier_type = CarrierType.objects.create(type='Archival Box', width=10)
+        container = Container.objects.create(archival_unit=archival_unit, carrier_type=carrier_type)
+        self.occupations = ['ceu', 'ceu_faculty', 'ceu_student', 'other', '']
+        self.researchers = []
+        for index, occupation in enumerate(self.occupations):
+            registered_on = timezone.datetime(2026, 11, 10 + index, 12)
+            country = Country.objects.create(country=f'Country {index}', alpha3=f'C{index:02}')
+            researcher = Researcher.objects.create(
+                first_name=f'Researcher {index}', last_name='Filter',
+                occupation=occupation, country=country,
+            )
+            Researcher.objects.filter(pk=researcher.pk).update(date_created=registered_on)
+            self.researchers.append(researcher)
+            visit = ResearcherVisit.objects.create(researcher=researcher)
+            ResearcherVisit.objects.filter(pk=visit.pk).update(
+                check_in=registered_on, check_out=registered_on + timedelta(hours=index + 1),
+            )
+            request = Request.objects.create(researcher=researcher)
+            Request.objects.filter(pk=request.pk).update(created_date=registered_on)
+            RequestItem.objects.create(request=request, item_origin='FA', container=container)
+
+    def assert_statistics_totals(self, params, expected_total):
+        for endpoint, total_key, breakdown_key in self.endpoints:
+            with self.subTest(endpoint=endpoint, params=params):
+                response = self.client.get(reverse(f'research-v1:{endpoint}'), params)
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertEqual(response.data[total_key], expected_total)
+                self.assertEqual(sum(row['total'] for row in response.data[breakdown_key]), expected_total)
+
+    def test_filters_all_statistics_by_affiliation(self):
+        for params, expected_total in [
+            ({}, 5),
+            ({'affiliation': 'all'}, 5),
+            ({'affiliation': 'ceu'}, 3),
+            ({'affiliation': 'non_ceu'}, 1),
+        ]:
+            self.assert_statistics_totals(params, expected_total)
+
+    def test_ceu_includes_general_faculty_and_student_and_non_ceu_only_other(self):
+        for affiliation, occupations in [('ceu', self.occupations[:3]), ('non_ceu', ['other'])]:
+            response = self.client.get(
+                reverse('research-v1:researcher-registration-statistics'), {'affiliation': affiliation},
+            )
+            self.assertEqual(response.data['by_occupation'], [
+                {'occupation': occupation, 'total': 1} for occupation in occupations
+            ])
+
+    def test_country_and_visit_breakdowns_use_the_selected_researchers(self):
+        for affiliation, indices, hours in [('ceu', range(3), 6), ('non_ceu', [3], 4)]:
+            params = {'affiliation': affiliation}
+            countries = self.client.get(reverse('research-v1:researcher-country-statistics'), params)
+            self.assertEqual(countries.data['by_country'], [
+                {'country': f'Country {index}', 'total': 1} for index in indices
+            ])
+            visits = self.client.get(reverse('research-v1:researcher-visit-statistics'), params)
+            self.assertEqual(visits.data['total_hours'], hours)
+            self.assertEqual(visits.data['by_month'], [{'month': '2026-11', 'total': len(indices)}])
+
+    def test_affiliation_combines_with_inclusive_date_filters(self):
+        for affiliation, expected_total in [('all', 3), ('ceu', 2), ('non_ceu', 1)]:
+            self.assert_statistics_totals({
+                'affiliation': affiliation, 'date_from': '2026-11-11', 'date_to': '2026-11-13',
+            }, expected_total)
+
+    def test_returns_empty_statistics_when_no_selected_researchers_match(self):
+        self.assert_statistics_totals({
+            'affiliation': 'non_ceu', 'date_to': '2026-11-12',
+        }, 0)
+
+    def test_rejects_invalid_affiliation_on_every_endpoint(self):
+        for endpoint, _, _ in self.endpoints:
+            with self.subTest(endpoint=endpoint):
+                response = self.client.get(
+                    reverse(f'research-v1:{endpoint}'), {'affiliation': 'invalid'},
+                )
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(response.data['detail'], 'Invalid affiliation. Use all, ceu, or non_ceu.')
+
+
 class ResearcherRegistrationStatisticsViewsTests(TestViewsBaseClass):
     def setUp(self):
         super().setUp()
