@@ -42,6 +42,28 @@ def get_filtered_queryset_by_date(queryset, field_name, request):
     return queryset, parsed_date_from, parsed_date_to, None
 
 
+def get_filtered_statistics_queryset(queryset, date_field, request, occupation_field='occupation'):
+    """Apply dates and affiliation (all, ceu, non_ceu) before aggregation.
+
+    CEU includes general, faculty and student occupations. Non-CEU matches
+    only the explicit 'other' occupation; omitted affiliation includes everyone.
+    """
+    affiliation = request.query_params.get('affiliation', 'all')
+    if affiliation == 'ceu':
+        queryset = queryset.filter(**{
+            f'{occupation_field}__in': ('ceu', 'ceu_faculty', 'ceu_student'),
+        })
+    elif affiliation == 'non_ceu':
+        queryset = queryset.filter(**{occupation_field: 'other'})
+    elif affiliation != 'all':
+        return None, None, None, Response(
+            {'detail': 'Invalid affiliation. Use all, ceu, or non_ceu.'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    return get_filtered_queryset_by_date(queryset, date_field, request)
+
+
 def get_month_range(date_from, date_to):
     current = date(date_from.year, date_from.month, 1)
     end = date(date_to.year, date_to.month, 1)
@@ -79,7 +101,7 @@ class ResearcherRegistrationStatisticsViews(APIView):
     """
 
     def get(self, request, *args, **kwargs):
-        queryset, parsed_date_from, parsed_date_to, error_response = get_filtered_queryset_by_date(
+        queryset, parsed_date_from, parsed_date_to, error_response = get_filtered_statistics_queryset(
             Researcher.objects.all(),
             'date_created',
             request
@@ -129,7 +151,7 @@ class ResearcherCountryStatisticsViews(APIView):
     """
 
     def get(self, request, *args, **kwargs):
-        queryset, _, _, error_response = get_filtered_queryset_by_date(
+        queryset, _, _, error_response = get_filtered_statistics_queryset(
             Researcher.objects.all(),
             'date_created',
             request
@@ -172,10 +194,11 @@ class ResearcherVisitStatisticsViews(APIView):
     """
 
     def get(self, request, *args, **kwargs):
-        queryset, parsed_date_from, parsed_date_to, error_response = get_filtered_queryset_by_date(
+        queryset, parsed_date_from, parsed_date_to, error_response = get_filtered_statistics_queryset(
             ResearcherVisit.objects.all(),
             'check_in',
-            request
+            request,
+            occupation_field='researcher__occupation'
         )
         if error_response:
             return error_response
@@ -220,10 +243,11 @@ class RequestedMaterialsByOriginStatisticsViews(APIView):
     """
 
     def get(self, request, *args, **kwargs):
-        queryset, _, _, error_response = get_filtered_queryset_by_date(
+        queryset, _, _, error_response = get_filtered_statistics_queryset(
             RequestItem.objects.all(),
             'request__created_date',
-            request
+            request,
+            occupation_field='request__researcher__occupation'
         )
         if error_response:
             return error_response
@@ -253,10 +277,11 @@ class RequestedMaterialsByCarrierTypeStatisticsViews(APIView):
     """
 
     def get(self, request, *args, **kwargs):
-        queryset, _, _, error_response = get_filtered_queryset_by_date(
+        queryset, _, _, error_response = get_filtered_statistics_queryset(
             RequestItem.objects.all(),
             'request__created_date',
-            request
+            request,
+            occupation_field='request__researcher__occupation'
         )
         if error_response:
             return error_response
@@ -286,10 +311,11 @@ class MostRequestedArchivalUnitsStatisticsViews(APIView):
     """
 
     def get(self, request, *args, **kwargs):
-        queryset, _, _, error_response = get_filtered_queryset_by_date(
+        queryset, _, _, error_response = get_filtered_statistics_queryset(
             RequestItem.objects.filter(container__archival_unit__isnull=False),
             'request__created_date',
-            request
+            request,
+            occupation_field='request__researcher__occupation'
         )
         if error_response:
             return error_response
