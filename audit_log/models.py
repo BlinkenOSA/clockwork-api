@@ -24,6 +24,8 @@ class AuditLog(models.Model):
                 - "UPDATE"
                 - "DELETE"
                 - "CLONE"
+                - "PUBLISH"
+                - "UNPUBLISH"
 
         model_name (str):
             The name of the model on which the action was performed.
@@ -44,6 +46,8 @@ class AuditLog(models.Model):
         ('UPDATE', 'Update'),
         ('DELETE', 'Delete'),
         ('CLONE', 'Create (Clone)'),
+        ('PUBLISH', 'Publish'),
+        ('UNPUBLISH', 'Unpublish'),
     ]
 
     id = models.AutoField(primary_key=True)

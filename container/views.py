@@ -358,7 +358,7 @@ class ContainerPublishAll(APIView):
         Applies the requested publish action to all finding-aid entities in a series.
 
         Publishing is performed by calling FindingAidsEntity.publish(user).
-        Unpublishing is performed by calling FindingAidsEntity.unpublish().
+        Unpublishing is performed by calling FindingAidsEntity.unpublish(user).
         """
         action = self.kwargs.get('action', None)
         archival_unit_id = self.kwargs.get('series', None)
@@ -369,7 +369,7 @@ class ContainerPublishAll(APIView):
                 finding_aids_entity.publish(request.user)
         else:
             for finding_aids_entity in finding_aids_entities:
-                finding_aids_entity.unpublish()
+                finding_aids_entity.unpublish(request.user)
         return Response(status=status.HTTP_200_OK)
 
 
@@ -386,7 +386,7 @@ class ContainerPublish(APIView):
         Applies the requested publish action to all finding-aid entities in a container.
 
         Publishing is performed by calling FindingAidsEntity.publish(user).
-        Unpublishing is performed by calling FindingAidsEntity.unpublish().
+        Unpublishing is performed by calling FindingAidsEntity.unpublish(user).
         """
         action = self.kwargs.get('action', None)
         container_id = self.kwargs.get('pk', None)
@@ -398,7 +398,7 @@ class ContainerPublish(APIView):
                 finding_aids_entity.publish(request.user)
         else:
             for finding_aids_entity in finding_aids_entities:
-                finding_aids_entity.unpublish()
+                finding_aids_entity.unpublish(request.user)
         return Response(status=status.HTTP_200_OK)
 
 

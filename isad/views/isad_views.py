@@ -226,7 +226,7 @@ class IsadPublish(APIView):
             isad.publish(request.user)
             return Response(status=status.HTTP_200_OK)
         else:
-            isad.unpublish()
+            isad.unpublish(request.user)
             return Response(status=status.HTTP_200_OK)
 
 
