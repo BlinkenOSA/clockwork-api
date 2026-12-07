@@ -214,7 +214,8 @@ class ResearcherActivate(APIView):
         - suspend
         - reactivate
 
-    The action toggles the researcher's ``active`` flag.
+    The action updates the researcher's ``status``. Repeating an action whose
+    target status has already been reached succeeds without further changes.
     """
 
     def put(self, request, *args, **kwargs):
@@ -227,36 +228,42 @@ class ResearcherActivate(APIView):
             **kwargs: Keyword args containing ``action`` and ``pk``.
 
         Returns:
-            200 OK after updating the researcher.
+            200 OK after updating the researcher or if already at the target
+            status, 400 for an unknown action, or 409 for an invalid transition.
         """
         action = self.kwargs.get('action')
         researcher_id = self.kwargs.get('pk')
         researcher = get_object_or_404(Researcher, pk=researcher_id)
 
-        # Approve a new researcher registration
+        transitions = {
+            'activate': ('new', 'approved'),
+            'suspend': ('approved', 'suspended'),
+            'reactivate': ('suspended', 'approved'),
+        }
+        if action not in transitions:
+            return Response(
+                {'detail': 'Invalid action. Use activate, suspend, or reactivate.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        source_status, target_status = transitions[action]
+        if researcher.status == target_status:
+            return Response(status=status.HTTP_200_OK)
+
+        if researcher.status != source_status:
+            return Response(
+                {'detail': f'Cannot {action} a researcher with status {researcher.status!r}.'},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        researcher.status = target_status
+        researcher.save()
+
         if action == 'activate':
-            if researcher.status == 'new':
-                researcher.status = 'approved'
-                researcher.save()
+            mail = EmailWithTemplate(
+                researcher=researcher,
+                context={'researcher': researcher}
+            )
+            mail.send_new_user_approved_user()
 
-                mail = EmailWithTemplate(
-                    researcher=researcher,
-                    context={'researcher': researcher}
-                )
-                mail.send_new_user_approved_user()
-
-                return Response(status=status.HTTP_200_OK)
-
-        # Suspend an approved researcher registration
-        if action == 'suspend':
-            if researcher.status == 'approved':
-                researcher.status = 'suspended'
-                researcher.save()
-                return Response(status=status.HTTP_200_OK)
-
-        # Reactivate a suspended researcher registration
-        if action == 'reactivate':
-            if researcher.status == 'suspended':
-                researcher.status = 'approved'
-                researcher.save()
-                return Response(status=status.HTTP_200_OK)
+        return Response(status=status.HTTP_200_OK)

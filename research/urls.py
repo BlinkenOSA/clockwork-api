@@ -88,7 +88,7 @@ urlpatterns = [
     path('country/select/', ResearcherCountrySelectList.as_view(), name='researcher-country-select-list'),
     path('nationality/select/', ResearcherNationalitySelectList.as_view(), name='researcher-nationality-select-list'),
 
-    re_path(r'researcher/(?P<action>["activate"|"suspend"|"reactivate"]+)/(?P<pk>[0-9]+)/$', ResearcherActivate.as_view(),
+    re_path(r'researcher/(?P<action>activate|suspend|reactivate)/(?P<pk>[0-9]+)/$', ResearcherActivate.as_view(),
             name='researcher-activate'),
 
     path('researcher/country-used/select/', ResearcherCountryActiveSelectList.as_view(),
