@@ -197,8 +197,8 @@ class FindingAidsEntity(CloneMixin, DetectProtectedMixin, models.Model):
         Unpublishes the finding aids entity and logs the acting user, if supplied.
         """
         self.published = False
-        self.user_published = ""
-        self.date_published = None
+        # self.user_published = ""
+        # self.date_published = None
         self.save()
         AuditLog.objects.create(
             user=user, action='UNPUBLISH', model_name=self.__class__.__name__, object_id=self.pk
