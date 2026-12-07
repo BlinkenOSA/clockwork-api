@@ -97,6 +97,24 @@ class FindingAidsTest(NoIndexSignalsMixin, TestCase):
         self.assertFalse(self.findings_aids_folder.published)
         self.assertEqual(self.findings_aids_folder.user_published, "")
 
+    @patch("finding_aids.models.ensure_ark")
+    def test_clone_does_not_inherit_publication_metadata(self, mock_ensure_ark):
+        for source in (self.findings_aids_folder, self.findings_aids_item):
+            with self.subTest(level=source.level):
+                source.publish(self.user)
+                published_date = source.date_published
+
+                clone = source.make_clone()
+                clone.refresh_from_db()
+                self.assertFalse(clone.published)
+                self.assertEqual(clone.user_published, "")
+                self.assertIsNone(clone.date_published)
+
+                source.refresh_from_db()
+                self.assertTrue(source.published)
+                self.assertEqual(source.user_published, self.user.username)
+                self.assertEqual(source.date_published, published_date)
+
     def test_set_confidential(self):
         self.findings_aids_folder.set_confidential()
         self.assertTrue(self.findings_aids_folder.confidential)

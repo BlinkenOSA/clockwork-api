@@ -305,7 +305,7 @@ class FindingAidsAction(APIView):
         if action == 'publish':
             finding_aids.publish(request.user)
         elif action == 'unpublish':
-            finding_aids.unpublish()
+            finding_aids.unpublish(request.user)
         elif action == 'set_missing':
             finding_aids.set_missing()
         elif action == 'set_non_missing':

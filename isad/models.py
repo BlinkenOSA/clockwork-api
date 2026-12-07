@@ -1,10 +1,11 @@
 from __future__ import unicode_literals
 
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 from django_date_extensions.fields import ApproximateDateField
 from hashids import Hashids
 
+from audit_log.models import AuditLog
 from clockwork_api.services.ark import ensure_ark
 
 
@@ -126,6 +127,7 @@ class Isad(models.Model):
                               self.archival_unit.subfonds * 1000 +
                               self.archival_unit.series)
 
+    @transaction.atomic
     def publish(self, user):
         """
         Publishes the ISAD record.
@@ -140,16 +142,23 @@ class Isad(models.Model):
         self.user_published = user.username
         self.date_published = timezone.now()
         self.save()
+        AuditLog.objects.create(
+            user=user, action='PUBLISH', model_name=self.__class__.__name__, object_id=self.pk
+        )
         ensure_ark(self)
 
-    def unpublish(self):
+    @transaction.atomic
+    def unpublish(self, user=None):
         """
-        Unpublishes the ISAD record.
+        Unpublishes the ISAD record and logs the acting user, if supplied.
         """
         self.published = False
-        self.user_published = ""
-        self.date_published = None
+        # self.user_published = ""
+        # self.date_published = None
         self.save()
+        AuditLog.objects.create(
+            user=user, action='UNPUBLISH', model_name=self.__class__.__name__, object_id=self.pk
+        )
 
     def save(self, **kwargs):
         """

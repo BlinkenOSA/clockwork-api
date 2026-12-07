@@ -3,11 +3,12 @@ import uuid as uuid
 
 from django.utils import timezone
 
-from django.db import models
+from django.db import models, transaction
 from django_date_extensions.fields import ApproximateDateField
 from hashids import Hashids
 from model_clone import CloneMixin
 
+from audit_log.models import AuditLog
 from clockwork_api.mixins.detect_protected_mixin import DetectProtectedMixin
 from clockwork_api.services.ark import ensure_ark
 from digitization.models import DigitalVersion
@@ -141,7 +142,7 @@ class FindingAidsEntity(CloneMixin, DetectProtectedMixin, models.Model):
 
     # Clone fields
     _clone_excluded_fields = ['id', 'uuid', 'ark', 'legacy_id', 'archival_reference_code', 'old_id', 'catalog_id',
-                              'published', 'missing']
+                              'published', 'user_published', 'date_published', 'missing']
     _clone_linked_m2m_fields = ['genre', 'spatial_coverage_country', 'spatial_coverage_place',
                                 'subject_person', 'subject_corporation', 'subject_keyword']
     _clone_m2o_or_o2m_fields = [
@@ -176,6 +177,7 @@ class FindingAidsEntity(CloneMixin, DetectProtectedMixin, models.Model):
         """
         return self.access_rights.statement == 'Restricted'
 
+    @transaction.atomic
     def publish(self, user):
         """
         Publishes the finding aids entity.
@@ -184,16 +186,23 @@ class FindingAidsEntity(CloneMixin, DetectProtectedMixin, models.Model):
         self.user_published = user.username
         self.date_published = timezone.now()
         self.save()
+        AuditLog.objects.create(
+            user=user, action='PUBLISH', model_name=self.__class__.__name__, object_id=self.pk
+        )
         ensure_ark(self)
 
-    def unpublish(self):
+    @transaction.atomic
+    def unpublish(self, user=None):
         """
-        Unpublishes the finding aids entity.
+        Unpublishes the finding aids entity and logs the acting user, if supplied.
         """
         self.published = False
-        self.user_published = ""
-        self.date_published = None
+        # self.user_published = ""
+        # self.date_published = None
         self.save()
+        AuditLog.objects.create(
+            user=user, action='UNPUBLISH', model_name=self.__class__.__name__, object_id=self.pk
+        )
 
     def set_confidential(self):
         """
