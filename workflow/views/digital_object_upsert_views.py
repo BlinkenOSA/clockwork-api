@@ -1,3 +1,4 @@
+from django.shortcuts import get_object_or_404
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.response import Response
@@ -10,6 +11,7 @@ from workflow.file_name_parser import FileNameParser
 from workflow.permission import APIGroupPermission
 from workflow.serializers.digital_object_request_response_serializers import (
     DigitalObjectUpsertResponseSerializer, DigitalObjectUpsertRequestSerializer,
+    WebarchiveUpsertRequestSerializer,
 )
 from finding_aids.tasks import index_catalog_finding_aids_entity
 
@@ -134,3 +136,60 @@ class DigitalObjectUpsert(APIView):
         path_parts.append(file_name)
 
         return '/'.join(path_parts)
+
+
+class WebarchiveUpsert(APIView):
+    """Registers an online access copy using a finding aid's archival reference code."""
+
+    authentication_classes = [BearerAuthentication, SessionAuthentication]
+    permission_classes = (APIGroupPermission, )
+
+    @swagger_auto_schema(
+        operation_id='digital_version_webarchive_upsert',
+        operation_description=(
+            'Creates or updates an online access copy for a finding aids entity identified by '
+            'its Archival Reference Number (e.g. HU OSA 306-1-1:1/1). '
+            'The finding aids entity must already exist; an unknown reference returns HTTP 404 '
+            'without creating any records. '
+            'The webarchive URL is stored in filename. Repeating the same reference and URL '
+            'updates the existing record; different URLs create separate access copies.'
+        ),
+        request_body=WebarchiveUpsertRequestSerializer(),
+        responses={
+            200: DigitalObjectUpsertResponseSerializer(),
+            400: 'Invalid webarchive URL',
+            404: 'Finding aids entity not found',
+        },
+    )
+    def post(self, request, archival_reference_code, *args, **kwargs):
+        serializer = WebarchiveUpsertRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        entity = get_object_or_404(
+            FindingAidsEntity.objects.select_related('archival_unit', 'container'),
+            archival_reference_code=archival_reference_code,
+            is_template=False,
+        )
+        identifier = '{}_{:04d}_{:04d}'.format(
+            entity.archival_unit.reference_code.replace(' ', '_').replace('-', '_'),
+            entity.container.container_no,
+            entity.folder_no,
+        )
+        if entity.description_level == 'L2':
+            identifier += '_{:04d}'.format(entity.sequence_no)
+
+        digital_version, created = DigitalVersion.objects.update_or_create(
+            finding_aids_entity=entity,
+            filename=serializer.validated_data['url'],
+            level='A',
+            available_online=True,
+            available_research_cloud=False,
+            defaults={'identifier': identifier},
+        )
+        index_catalog_finding_aids_entity.delay(entity.id)
+
+        return Response({
+            'digital_version_id': digital_version.id,
+            'action': 'created' if created else 'updated',
+            'identifier': digital_version.identifier,
+            'filename': digital_version.filename,
+        }, status=200)

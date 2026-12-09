@@ -1,3 +1,4 @@
+from django.core.validators import URLValidator
 from rest_framework import serializers
 
 from finding_aids.serializers.finding_aids_entity_serializers import FindingAidsEntityReadSerializer
@@ -17,6 +18,14 @@ class DigitalObjectUpsertRequestSerializer(serializers.Serializer):
         help_text='Optional subdirectory inserted before the filename in the Research Cloud path.',
         required=False,
         allow_blank=False
+    )
+
+
+class WebarchiveUpsertRequestSerializer(serializers.Serializer):
+    url = serializers.URLField(
+        max_length=200,
+        validators=[URLValidator(schemes=['http', 'https'])],
+        help_text='HTTP(S) URL of the webarchive, stored in the digital version filename field.',
     )
 
 

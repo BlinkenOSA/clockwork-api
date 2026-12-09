@@ -1,6 +1,31 @@
 # clockwork_api
 API for the Clockwork Archival Management System @ Blinken OSA
 
+## Registering webarchive access copies
+
+Send `POST /v1/workflow/digital_object/upsert/access/webarchive/<archival_reference_code>`
+with a JSON body containing the webarchive URL:
+
+```json
+{"url": "https://web.archive.org/web/20260101000000/https://example.org/"}
+```
+
+Use the finding aid's full Archival Reference Number, such as
+`HU OSA 306-1-1:1/1` (URL-encode spaces as `%20`). Folder and item references
+are supported. The endpoint requires the same Bearer or session authentication
+and `Api` group membership as the other workflow upsert endpoints.
+
+The URL is stored in `DigitalVersion.filename` as an online access copy linked
+to the finding aid, and catalog indexing is queued. Repeating the same reference
+and URL updates the existing entry; a different URL adds another access copy.
+HTTP(S) URLs up to the filename field's 200-character limit are accepted.
+
+A successful request returns HTTP 200 with `digital_version_id`, `action`
+(`created` or `updated`), `identifier`, and `filename`. Invalid or missing URLs
+return HTTP 400; unknown finding aid references return HTTP 404.
+The finding aid must already exist. The endpoint never creates a
+`FindingAidsEntity`; an unknown reference creates no digital version either.
+
 ## Container barcode generation
 
 Run `python manage.py migrate` before deploying the barcode generation UI.

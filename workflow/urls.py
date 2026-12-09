@@ -6,7 +6,7 @@ from rest_framework import permissions
 from workflow.views.digital_object_info_views import DigitalObjectInfoView
 from workflow.views.digital_object_ead_views import DigitalObjectEADView
 from workflow.views.digital_object_json_views import DigitalObjectJSONView
-from workflow.views.digital_object_upsert_views import DigitalObjectUpsert
+from workflow.views.digital_object_upsert_views import DigitalObjectUpsert, WebarchiveUpsert
 from workflow.views.translation_view import GetTranslationToOriginal, GetTranslationToEnglish
 
 app_name = 'workflow'
@@ -45,6 +45,8 @@ urlpatterns = [
          DigitalObjectUpsert.as_view(type='access-catalog'), name='digital_object_access_copy_upsert_catalog'),
     path('digital_object/upsert/access/rc/<str:file_name>',
          DigitalObjectUpsert.as_view(type='access-rc'), name='digital_object_access_copy_upsert_rc'),
+    path('digital_object/upsert/access/webarchive/<path:archival_reference_code>',
+         WebarchiveUpsert.as_view(), name='digital_object_webarchive_upsert'),
 
     path('swagger<format>/', schema_view.without_ui(cache_timeout=0), name='schema-json'),
     path('swagger/', schema_view.with_ui('swagger', cache_timeout=0), name='schema-swagger-ui'),
