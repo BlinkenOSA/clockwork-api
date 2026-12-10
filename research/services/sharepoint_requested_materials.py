@@ -14,6 +14,7 @@ from office365.runtime.queries.service_operation import ServiceOperationQuery
 from office365.sharepoint.client_context import ClientContext
 from office365.sharepoint.migration.copy_migration_options import CopyMigrationOptions
 from office365.sharepoint.sharing.external_site_option import ExternalSharingSiteOption
+from office365.sharepoint.sharing.operation_status_code import SharingOperationStatusCode
 from office365.sharepoint.sites.copy_migration_iInfo import CopyMigrationInfo
 
 from clockwork_api.mailer.email_with_template import EmailWithTemplate
@@ -479,13 +480,18 @@ class RequestedMaterialsSharePointService:
 
     def _share_folder_with_researcher(self, folder, researcher_email):
         try:
-            folder.list_item_all_fields.share(
+            result = folder.list_item_all_fields.share(
                 researcher_email,
                 share_option=ExternalSharingSiteOption.View,
                 send_email=False,
             ).execute_query()
         except ClientRequestException as exc:
             raise self._sharepoint_error(exc, 'sharing_directory')
+        if result.status_code != SharingOperationStatusCode.CompletedSuccessfully:
+            message = result.error_message or 'SharePoint did not confirm that folder access was granted.'
+            raise RequestedMaterialsSharePointError(
+                'sharing_directory: {0} (SharePoint StatusCode: {1})'.format(message, result.status_code)
+            )
 
     def _send_notifications(self, request_obj, folder_url, files):
         mail = EmailWithTemplate(
